@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADP810 Live Pressure Dashboard</title>
+<style>
+  :root{
+    --bg:#f6f8fa; --panel:#ffffff; --panel2:#eef1f4; --border:#d0d7de;
+    --text:#1f2328; --muted:#656d76; --accent:#0969da; --green:#1a7f37;
+    --red:#cf222e; --amber:#9a6700;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;
+         background:var(--panel);border-bottom:1px solid var(--border)}
+  header h1{font-size:19px;margin:0;font-weight:600}
+  header .sub{color:var(--muted);font-size:12px}
+  .pill{margin-left:auto;font-size:12px;padding:5px 12px;border-radius:999px;
+        border:1px solid var(--border);display:flex;align-items:center;gap:7px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--red)}
+  .dot.on{background:var(--green);box-shadow:0 0 8px var(--green)}
+  .dot.rec{background:var(--red);box-shadow:0 0 8px var(--red);animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.35}}
+  main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px 22px;max-width:1400px;margin:0 auto}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .big{font-size:46px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+  .big .unit{font-size:18px;color:var(--muted);font-weight:400}
+  .label{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:6px}
+  .row{display:flex;gap:12px}
+  .row .card{flex:1}
+  .temp{font-size:28px;font-weight:600;font-variant-numeric:tabular-nums}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+  .stat{background:var(--panel2);border-radius:8px;padding:8px 10px}
+  .stat b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+  .stat span{color:var(--muted);font-size:11px}
+  .alarm .big{color:var(--red);animation:blink .5s infinite}
+  #chart{width:100%;height:300px;display:block}
+  .chartwrap{position:relative}
+  .chart-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .controls{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:12px;
+            padding-top:12px;border-top:1px solid var(--border)}
+  .controls label{font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center}
+  button,select{background:var(--panel2);color:var(--text);border:1px solid var(--border);
+                border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer}
+  button:hover,select:hover{border-color:var(--accent)}
+  button.primary{background:#1f6feb;border-color:#1f6feb}
+  button.rec-on{background:var(--red);border-color:var(--red)}
+  input[type=range]{accent-color:var(--accent);width:150px}
+  #thrVal{color:var(--text);min-width:56px;display:inline-block}
+  .crc{font-size:12px;padding:3px 9px;border-radius:6px;border:1px solid var(--border)}
+  .crc.ok{color:var(--green);border-color:var(--green)}
+  .crc.bad{color:var(--red);border-color:var(--red)}
+  .hint{color:var(--muted);font-size:13px;line-height:1.6}
+  footer{color:var(--muted);font-size:11px;text-align:center;padding:10px 0 22px}
+  a{color:var(--accent)}
+  .banner{background:#ffebe9;border:1px solid var(--red);color:#cf222e;padding:8px 14px;
+          border-radius:8px;font-size:13px;margin:0 22px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>ADP810 · Live Pressure Dashboard</h1>
+    <div class="sub">Aosong ASAIR ADP810-500Pa · I2C 0x25 · via Arduino Uno (COM6 @115200)</div>
+  </div>
+  <div class="pill"><span class="dot" id="connDot"></span><span id="connText">connecting…</span></div>
+  <div class="pill"><span class="dot" id="recDot" style="display:none"></span><span id="recText">not recording</span></div>
+  <div class="crc" id="crcBadge">CRC: –</div>
+</header>
+
+<div class="banner" id="banner" style="display:none;margin-top:12px"></div>
+
+<main>
+  <!-- LEFT COLUMN -->
+  <section>
+    <div class="card" id="pCard">
+      <div class="label">Differential Pressure</div>
+      <div class="big"><span id="paVal">–</span> <span class="unit">Pa</span></div>
+      <div class="sub" style="color:var(--muted);font-size:13px"><span id="inVal">–</span> inH₂O</div>
+      <div class="stats">
+        <div class="stat"><b id="stMin">–</b><span>min Pa</span></div>
+        <div class="stat"><b id="stMax">–</b><span>max Pa</span></div>
+        <div class="stat"><b id="stAvg">–</b><span>avg Pa</span></div>
+        <div class="stat"><b id="stRate">–</b><span>samples</span></div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:14px">
+      <div class="card">
+        <div class="label">Temperature</div>
+        <div class="temp"><span id="tVal">–</span> °C</div>
+      </div>
+      <div class="card">
+        <div class="label">Status</div>
+        <div class="temp" id="stConn" style="font-size:16px">–</div>
+        <div class="sub" style="color:var(--muted);font-size:11px" id="stErr"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT COLUMN -->
+  <section>
+    <div class="card chartwrap">
+      <div class="chart-title">
+        <div class="label" style="margin:0">Pressure over time <span style="text-transform:none">(blow into a tube!)</span></div>
+        <div class="hint" id="thrLabel">threshold –</div>
+      </div>
+      <canvas id="chart"></canvas>
+
+      <div class="controls">
+        <label>Window
+          <select id="winSel">
+            <option value="30">30 s</option>
+            <option value="120" selected>2 min</option>
+            <option value="600">10 min</option>
+          </select>
+        </label>
+        <label>Y scale
+          <select id="ySel" title="Vertical scale of the chart">
+            <option value="0" selected>Auto (sensitive)</option>
+            <option value="0.5">±0.5 Pa</option>
+            <option value="1">±1 Pa</option>
+            <option value="5">±5 Pa</option>
+            <option value="20">±20 Pa</option>
+            <option value="50">±50 Pa</option>
+            <option value="200">±200 Pa</option>
+            <option value="500">±500 Pa (full)</option>
+          </select>
+        </label>
+        <label>Threshold <input type="range" id="thr" min="10" max="500" value="200">
+          <span id="thrVal">200 Pa</span></label>
+        <button id="tareBtn" title="Zero the current reading">⌖ Tare</button>
+        <button id="clrBtn">Clear stats</button>
+        <button id="recBtn" class="primary">● Record CSV</button>
+        <a id="dlLink" href="/api/csv" style="display:none;font-size:13px">⬇ download log</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>Data lives only on your machine · server: 127.0.0.1:8765 · protocol per ADP810 datasheet v1.3 (cmd 0x372D, CRC-8 0x31)</footer>
+
+<script>
+/* ---------------- state ---------------- */
+let samples = [];            // {t,pa,inh2o,temp,raw,scale,crc}
+let status_ = {};
+let tare = 0;                // tare offset in Pa
+let threshold = 200;
+let windowSec = 120;
+let yFixed = 0;             // fixed y-range in Pa (0 = auto)
+let lastCrc = null;
+let statsClearedAt = 0;
+
+const $ = id => document.getElementById(id);
+const paDisp = s => s.pa - tare;
+
+/* ---------------- SSE ---------------- */
+function connect(){
+  const es = new EventSource('/api/stream');
+  es.onopen = () => {};
+  es.onmessage = e => {
+    const ev = JSON.parse(e.data);
+    if(ev.type === 'init'){
+      samples = ev.samples || [];
+      applyStatus(ev.status);
+    } else if(ev.type === 'sample'){
+      samples.push(ev.s);
+      if(samples.length > 4000) samples.splice(0, samples.length - 4000);
+      onSample(ev.s);
+    } else if(ev.type === 'status'){
+      applyStatus(ev.status);
+    }
+  };
+  es.onerror = () => { /* EventSource auto-reconnects */ };
+}
+function applyStatus(st){
+  if(!st) return;
+  status_ = st;
+  const on = st.connected;
+  $('connDot').className = 'dot' + (on ? ' on' : '');
+  $('connText').textContent = on ? 'LIVE · ' + st.port : 'offline';
+  $('stConn').textContent = on ? 'Streaming ✓' : 'Waiting…';
+  $('stErr').textContent = on ? st.baud + ' baud' : (st.error || '');
+  $('banner').style.display = on ? 'none' : 'block';
+  $('banner').textContent = st.error || '';
+  // recording pill
+  $('recDot').style.display = st.recording ? '' : 'none';
+  $('recDot').className = 'dot rec';
+  $('recText').textContent = st.recording
+    ? ('CSV: ' + (st.csv_path ? st.csv_path.split(/[\\/]/).pop() : '…') + ' · ' + st.recorded + ' rows')
+    : 'CSV paused';
+  $('recText').title = st.csv_path || '';
+  $('recBtn').textContent = st.recording ? '■ Stop recording' : '● Record CSV';
+  $('recBtn').className = st.recording ? 'rec-on' : 'primary';
+  $('dlLink').style.display = (st.recorded > 0 || !st.recording) && st.recorded > 0 ? '' : 'none';
+}
+function onSample(s){
+  lastCrc = s.crc;
+  const b = $('crcBadge');
+  b.textContent = 'CRC: ' + s.crc;
+  b.className = 'crc ' + (s.crc === 'OK' ? 'ok' : 'bad');
+}
+
+/* ---------------- chart ---------------- */
+function drawChart(){
+  const c = $('chart'), ctx = c.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = c.clientHeight || 300;
+  if(c.width !== Math.round(w*dpr) || c.height !== Math.round(h*dpr)){
+    c.width = Math.round(w*dpr); c.height = Math.round(h*dpr);
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+
+  const now = Date.now()/1000;
+  const t0 = now - windowSec;
+  const data = samples.filter(s => s.t >= t0);
+
+  // y range: user-chosen fixed scale, or sensitive auto-scale to actual data
+  let maxAbs;
+  if(yFixed > 0){
+    maxAbs = yFixed;
+  } else {
+    maxAbs = 0.05;                              // floor: shows even 0.05 Pa changes
+    data.forEach(s => { const v = Math.abs(paDisp(s)); if(v > maxAbs) maxAbs = v; });
+    maxAbs *= 1.25;
+  }
+  const padL = 46, padR = 8, padT = 8, padB = 22;
+  const plotW = w - padL - padR, plotH = h - padT - padB;
+  const X = t => padL + ((t - t0) / windowSec) * plotW;
+  const Y = v => padT + plotH/2 - (v / maxAbs) * (plotH/2);
+
+  // grid
+  ctx.strokeStyle = '#e3e8ee'; ctx.fillStyle = '#656d76';
+  ctx.font = '10px Segoe UI'; ctx.lineWidth = 1;
+  const dec = maxAbs < 0.1 ? 3 : maxAbs < 1 ? 2 : maxAbs < 10 ? 1 : 0;
+  [maxAbs, maxAbs/2, 0, -maxAbs/2, -maxAbs].forEach(v => {
+    const y = Math.round(Y(v)) + .5;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+    ctx.fillText(v.toFixed(dec), 4, y + 3);
+  });
+  // time ticks
+  const step = windowSec <= 30 ? 5 : windowSec <= 120 ? 30 : 120;
+  for(let t = Math.ceil(t0/step)*step; t <= now; t += step){
+    const x = Math.round(X(t)) + .5;
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+    ctx.fillText(Math.round(now - t) + 's', x - 8, h - 6);
+  }
+  // zero line brighter
+  ctx.strokeStyle = '#afb8c1';
+  ctx.beginPath(); ctx.moveTo(padL, Math.round(Y(0))+.5); ctx.lineTo(w-padR, Math.round(Y(0))+.5); ctx.stroke();
+
+  // threshold (drawn only when inside the current scale)
+  if(threshold > 0 && threshold <= maxAbs){
+    const ty = Y(threshold);
+    ctx.strokeStyle = '#cf222e'; ctx.setLineDash([6,5]);
+    ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(w - padR, ty); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#cf222e'; ctx.fillText('▲ ' + threshold + ' Pa', w - 90, ty - 4);
+  } else if(threshold > 0){
+    ctx.fillStyle = '#cf222e';
+    ctx.fillText('▲ threshold ' + threshold + ' Pa (off-chart — blow to reach it)', w - 260, padT + 10);
+  }
+
+  // data line
+  if(data.length > 1){
+    ctx.strokeStyle = '#0969da'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    data.forEach((s, i) => {
+      const x = X(s.t), y = Y(paDisp(s));
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    // fill under curve
+    ctx.lineTo(X(data[data.length-1].t), Y(0));
+    ctx.lineTo(X(data[0].t), Y(0));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(9,105,218,.10)'; ctx.fill();
+    // head dot
+    const last = data[data.length-1];
+    ctx.fillStyle = '#0969da';
+    ctx.beginPath(); ctx.arc(X(last.t), Y(paDisp(last)), 3.5, 0, 7); ctx.fill();
+  } else {
+    ctx.fillStyle = '#8c959f'; ctx.font = '13px Segoe UI';
+    ctx.fillText('waiting for readings…', w/2 - 60, h/2);
+  }
+  ctx.lineWidth = 1;
+}
+
+/* ---------------- stats + readouts ---------------- */
+function updateReadouts(){
+  const now = Date.now()/1000;
+  const win = samples.filter(s => s.t >= now - windowSec && s.t >= statsClearedAt);
+  if(win.length){
+    let mn = Infinity, mx = -Infinity, sum = 0;
+    win.forEach(s => { const v = paDisp(s); if(v<mn)mn=v; if(v>mx)mx=v; sum+=v; });
+    $('stMin').textContent = mn.toFixed(1);
+    $('stMax').textContent = mx.toFixed(1);
+    $('stAvg').textContent = (sum/win.length).toFixed(1);
+  }
+  $('stRate').textContent = samples.length;
+  const last = samples[samples.length-1];
+  if(last){
+    $('paVal').textContent = paDisp(last).toFixed(2);
+    $('inVal').textContent = (last.inh2o - tare/249.0888).toFixed(3);
+    $('tVal').textContent = last.temp.toFixed(1);
+    const alarm = Math.abs(paDisp(last)) >= threshold;
+    $('pCard').classList.toggle('alarm', alarm);
+    if(alarm) beep();
+  }
+}
+
+/* ---------------- alarm beep ---------------- */
+let audioCtx = null, lastBeep = 0;
+function beep(){
+  const now = performance.now();
+  if(now - lastBeep < 1200) return;
+  lastBeep = now;
+  try{
+    audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 880; o.type = 'square';
+    g.gain.value = 0.04;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.12);
+  }catch(e){}
+}
+
+/* ---------------- controls ---------------- */
+$('thr').oninput = e => { threshold = +e.target.value; $('thrVal').textContent = threshold + ' Pa';
+                          $('thrLabel').textContent = 'threshold ' + threshold + ' Pa'; };
+$('winSel').onchange = e => windowSec = +e.target.value;
+$('ySel').onchange = e => yFixed = +e.target.value;
+$('tareBtn').onclick = () => { const l = samples[samples.length-1]; if(l) tare = l.pa; };
+$('clrBtn').onclick = () => { statsClearedAt = Date.now()/1000;
+  ['stMin','stMax','stAvg'].forEach(id => $(id).textContent = '–'); };
+$('recBtn').onclick = () => fetch('/api/record?on=' + (status_.recording ? '0' : '1'))
+    .then(r => r.json()).then(applyStatus);
+
+/* ---------------- main loop ---------------- */
+let lastT = performance.now();
+function loop(){
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - lastT)/1000); lastT = now;
+  drawChart();
+  updateReadouts();
+  requestAnimationFrame(loop);
+}
+$('thrLabel').textContent = 'threshold 200 Pa';
+connect();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
