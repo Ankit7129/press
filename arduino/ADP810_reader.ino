@@ -17,6 +17,8 @@ const uint8_t SENSOR_ADDR = 0x25;
 const uint8_t CMD_MSB = 0x37;  // triggered measurement command 0x372D
 const uint8_t CMD_LSB = 0x2D;
 
+unsigned long loopDelay = 10;  // sampling interval in ms; change live via "RATE:<ms>" (5..2000)
+
 // CRC-8: poly 0x31 (x^8+x^5+x^4+1), init 0xFF, no reflection, xorout 0x00
 // Datasheet check vector: CRC(0xBEEF) = 0x92
 uint8_t crc8(const uint8_t *data, uint8_t len) {
@@ -44,6 +46,16 @@ void setup() {
 }
 
 void loop() {
+  // 0) Check for incoming RATE:<ms> command (non-blocking, from dashboard)
+  while (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+    if (cmd.startsWith("RATE:")) {
+      int v = cmd.substring(5).toInt();
+      if (v >= 5 && v <= 2000) loopDelay = (unsigned long)v;
+    }
+  }
+
   // 1) Send 16-bit command 0x372D -> starts DP + temperature measurement
   Wire.beginTransmission(SENSOR_ADDR);
   Wire.write(CMD_MSB);
@@ -94,5 +106,5 @@ void loop() {
   Serial.print(F("   CRC: "));
   Serial.println(crcOk ? F("OK") : F("FAIL"));
 
-  delay(10);   // ~10ms between readings (measurement itself takes ~10ms)
+  delay(loopDelay);   // sampling interval (~10 ms measurement + this delay)
 }

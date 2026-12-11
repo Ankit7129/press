@@ -9,6 +9,7 @@ Endpoints:
   /api/latest    -> JSON snapshot (status + recent samples)
   /api/stream    -> SSE stream of live samples + status events
   /api/record?on=1|0  -> start/stop CSV recording
+  /api/rate?ms=N      -> set Arduino sampling interval 5..2000 ms (default 10)
   /api/csv       -> download the most recent CSV log
 """
 
@@ -35,6 +36,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(BASE_DIR, "logs")
 # ============================================================
 AUTO_RECORD = True          # start logging to CSV automatically when server starts
+INTERVAL_MS = 10            # default sampling interval (Arduino loop delay); changeable from dashboard
 MAX_SAMPLES = 3600          # ~30 minutes at 2 samples/sec
 MAX_BACKLOG = 300           # samples sent to a newly connected browser
 
@@ -54,8 +56,11 @@ state = {
 }
 lock = threading.Lock()
 
-recording = {"on": False, "path": None, "fh": None, "writer": None, "count": 0}
+recording = {"on": False, "path": None, "fh": None, "writer": None, "count": 0,
+             "seq": 0, "t0": 0.0, "last_t": 0.0, "interval": INTERVAL_MS}
 rec_lock = threading.Lock()
+ser_handle = None               # live serial object, for sending RATE commands
+ser_lock = threading.Lock()
 
 
 def status_dict():
@@ -67,23 +72,41 @@ def status_dict():
             "recording": recording["on"],
             "recorded": recording["count"],
             "csv_path": recording["path"] or "",
+            "interval_ms": recording["interval"],
             "port": SERIAL_PORT,
             "baud": BAUD,
         }
+
+
+def _ms_stamp(t):
+    """Wall-clock timestamp with milliseconds: 2026-12-11 15:45:19.123"""
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + ".%03d" % int((t % 1) * 1000)
 
 
 def _open_csv():
     """Open (or create) today's auto-log CSV in LOG_DIR; appends if it exists."""
     os.makedirs(LOG_DIR, exist_ok=True)
     path = os.path.join(LOG_DIR, "pressure_%s.csv" % time.strftime("%Y-%m-%d"))
+    header = ["seq", "timestamp", "elapsed_s", "dt_ms", "interval_ms",
+              "pressure_Pa", "pressure_inH2O", "temp_C",
+              "raw", "scale", "crc"]
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as _fh:
+            first = _fh.readline().strip()
+        if first != ",".join(header):
+            # old column format -> archive it, start fresh (never mix formats)
+            bak = path[:-4] + "_oldformat.csv"
+            if os.path.exists(bak):
+                os.remove(bak)
+            os.rename(path, bak)
     is_new = not os.path.exists(path)
     fh = open(path, "a", newline="", encoding="utf-8")
     w = csv.writer(fh)
     if is_new:
-        w.writerow(["time", "pressure_Pa", "pressure_inH2O", "temp_C",
-                    "raw", "scale", "crc"])
+        w.writerow(header)
         fh.flush()
-    recording.update(on=True, path=path, fh=fh, writer=w)
+    recording.update(on=True, path=path, fh=fh, writer=w,
+                     seq=0, t0=0.0, last_t=0.0)
 
 
 def broadcast(event):
@@ -112,8 +135,18 @@ def add_sample(s):
         try:
             with rec_lock:
                 if recording["writer"]:
+                    recording["seq"] += 1
+                    now = s["t"]
+                    if recording["t0"] == 0.0:
+                        recording["t0"] = now
+                        dt_ms = 0.0
+                    else:
+                        dt_ms = (now - recording["last_t"]) * 1000.0
+                    recording["last_t"] = now
                     recording["writer"].writerow(
-                        [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s["t"])),
+                        [recording["seq"], _ms_stamp(now),
+                         round(now - recording["t0"], 3), round(dt_ms, 1),
+                         recording["interval"],
                          f"{s['pa']:.3f}", f"{s['inh2o']:.4f}", f"{s['temp']:.2f}",
                          s["raw"], s["scale"], s["crc"]]
                     )
@@ -149,6 +182,9 @@ def serial_loop():
         try:
             time.sleep(1.6)                 # wait out the DTR-induced reset
             ser.reset_input_buffer()
+            with ser_lock:
+                global ser_handle
+                ser_handle = ser
             set_status(True, "")
             while True:
                 raw = ser.readline()
@@ -170,11 +206,35 @@ def serial_loop():
                 add_sample(s)
         except Exception as e:
             set_status(False, "serial error: %s" % e)
+            with ser_lock:
+                ser_handle = None
             try:
                 ser.close()
             except Exception:
                 pass
             time.sleep(3)
+
+
+def set_rate(ms):
+    """Send RATE:<ms> command to the Arduino; returns (ok, message)."""
+    try:
+        ms = int(ms)
+    except (TypeError, ValueError):
+        return False, "interval must be a number (ms)"
+    if not 5 <= ms <= 2000:
+        return False, "interval must be 5..2000 ms"
+    with ser_lock:
+        ser = ser_handle
+        if ser is None:
+            return False, "serial port not open"
+        try:
+            ser.write(("RATE:%d\n" % ms).encode("ascii"))
+        except Exception as e:
+            return False, "write failed: %s" % e
+    with rec_lock:
+        recording["interval"] = ms
+    broadcast({"type": "status", "status": status_dict()})
+    return True, "interval set to %d ms" % ms
 
 
 # ------------------------------------------------------------- HTTP --------
@@ -218,6 +278,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/record":
             on = qs.get("on", ["0"])[0] == "1"
             self._record(on)
+        elif path == "/api/rate":
+            ok, msg = set_rate(qs.get("ms", [""])[0])
+            st = status_dict()
+            st["message"] = msg
+            self._json(st, 200 if ok else 400)
         elif path == "/api/csv":
             self._csv()
         else:

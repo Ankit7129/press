@@ -131,6 +131,17 @@
             <option value="500">±500 Pa (full)</option>
           </select>
         </label>
+        <label title="Arduino sampling interval — how often the sensor is read">Sample every
+          <select id="rateSel">
+            <option value="10" selected>10 ms (~44/s)</option>
+            <option value="20">20 ms (~30/s)</option>
+            <option value="50">50 ms (~16/s)</option>
+            <option value="100">100 ms (~9/s)</option>
+            <option value="500">500 ms (2/s)</option>
+            <option value="1000">1000 ms (1/s)</option>
+          </select>
+        </label>
+        <span id="rateMsg" class="hint" style="font-size:12px"></span>
         <label>Threshold <input type="range" id="thr" min="10" max="500" value="200">
           <span id="thrVal">200 Pa</span></label>
         <button id="tareBtn" title="Zero the current reading">⌖ Tare</button>
@@ -197,6 +208,11 @@ function applyStatus(st){
   $('recBtn').textContent = st.recording ? '■ Stop recording' : '● Record CSV';
   $('recBtn').className = st.recording ? 'rec-on' : 'primary';
   $('dlLink').style.display = (st.recorded > 0 || !st.recording) && st.recorded > 0 ? '' : 'none';
+  // keep interval dropdown in sync with the Arduino's actual setting
+  if(st.interval_ms && $('rateSel').value != String(st.interval_ms)){
+    const opt = [...$('rateSel').options].find(o => o.value == String(st.interval_ms));
+    if(opt) $('rateSel').value = String(st.interval_ms);
+  }
 }
 function onSample(s){
   lastCrc = s.crc;
@@ -335,6 +351,12 @@ $('thr').oninput = e => { threshold = +e.target.value; $('thrVal').textContent =
                           $('thrLabel').textContent = 'threshold ' + threshold + ' Pa'; };
 $('winSel').onchange = e => windowSec = +e.target.value;
 $('ySel').onchange = e => yFixed = +e.target.value;
+$('rateSel').onchange = e => {
+  fetch('/api/rate?ms=' + e.target.value).then(r => r.json().then(st => {
+    applyStatus(st);
+    if(st.message) $('rateMsg').textContent = st.message;
+  }));
+};
 $('tareBtn').onclick = () => { const l = samples[samples.length-1]; if(l) tare = l.pa; };
 $('clrBtn').onclick = () => { statsClearedAt = Date.now()/1000;
   ['stMin','stMax','stAvg'].forEach(id => $(id).textContent = '–'); };
