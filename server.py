@@ -119,8 +119,12 @@ def add_sample(s):
                     )
                     recording["fh"].flush()
                     recording["count"] += 1
-        except Exception:
-            pass
+        except Exception as e:
+            try:
+                with open(os.path.join(BASE_DIR, "csv_error.log"), "a") as _lg:
+                    _lg.write("%s ERROR: %r\n" % (time.strftime("%H:%M:%S"), e))
+            except Exception:
+                pass
 
 
 def set_status(connected, error):

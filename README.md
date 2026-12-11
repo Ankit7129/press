@@ -1,16 +1,42 @@
 # ADP810 Live Pressure Dashboard
 
-Real-time differential pressure monitoring for the **Aosong ASAIR ADP810-500Pa** digital pressure sensor (I²C address `0x25`), read through an Arduino Uno and visualized in a local web dashboard.
+Real-time differential pressure monitoring for the **Aosong ASAIR ADP810-500Pa** digital pressure sensor (I²C address `0x25`), read through an Arduino Uno and visualized in a local web dashboard. **Fully offline — no internet, no installs.**
+
+## Run (one click)
+
+1. Download / clone this repo on any Windows PC.
+2. Plug in the Arduino (note its COM port — default is `COM6`).
+3. Double-click **`run.bat`**. The dashboard opens in your browser at `http://127.0.0.1:8765`.
+
+That's it. Python is bundled under `runtime\python` (portable, ~20 MB) and the only dependency (`pyserial`) is vendored inside it — nothing to install, no internet needed.
+
+To use a different COM port, edit this line at the top of `server.py`:
+
+```python
+SERIAL_PORT = "COM6"
+```
+
+Close the Arduino IDE Serial Monitor first — only one program can hold the COM port.
 
 ## Features
 
 - 📈 **Live chart** — auto-sensitive y-axis (detects 0.05 Pa changes) + manual scale selector (±0.5 … ±500 Pa)
 - ⚡ **~44 readings/sec** — Arduino streams at 115200 baud, 10 ms interval (near the sensor's limit)
 - ✅ **CRC-8 verification** on every packet (poly 0x31, init 0xFF — per datasheet)
-- 📁 **Automatic CSV logging** — one file per day in `logs/`, starts with the server (path configurable in `server.py`)
+- 📁 **Automatic CSV logging** — one file per day in `logs/`, starts with the server
 - ⚠️ **Threshold alarm** — configurable, flashes + beeps
 - ⌖ **Tare / zero** button, min/max/avg statistics
 - 🕐 Time windows: 30 s / 2 min / 10 min
+
+## Files
+
+| File | What it is |
+|---|---|
+| `run.bat` | One-click launcher (starts server + opens browser) |
+| `server.py` | Reads the serial port, streams to the browser via Server-Sent Events, auto-logs CSV |
+| `index.html` | Dashboard — single self-contained file, **zero external dependencies** (no CDN, no frameworks, works offline) |
+| `arduino/ADP810_reader.ino` | Triggered measurement (`0x372D`), reads 9 bytes, verifies CRC. Baud **115200**, interval ~10 ms |
+| `runtime/python/` | Portable Python 3.9 + vendored `pyserial` — this is what makes the repo install-free |
 
 ## Hardware
 
@@ -23,22 +49,6 @@ Real-time differential pressure monitoring for the **Aosong ASAIR ADP810-500Pa**
 
 > Datasheet pin table is a **bottom view**: left → right = `SDA · GND · VDD · SCL`.
 > Supply must be 5V (4.75–5.25 V). Add 4.7 kΩ pull-ups on SDA/SCL if the sensor has none onboard.
-
-## Software
-
-- `arduino/ADP810_reader.ino` — triggered measurement (`0x372D`), reads 9 bytes, verifies CRC, prints pressure/temperature. Baud **115200**, interval ~10 ms.
-- `server.py` — Python 3 + pyserial. Reads the serial port, parses readings, streams to the browser via Server-Sent Events, auto-logs CSV.
-- `index.html` — dependency-free dashboard (vanilla JS canvas chart).
-
-### Run
-
-```bash
-pip install pyserial
-python server.py
-# open http://127.0.0.1:8765
-```
-
-Close the Arduino IDE Serial Monitor first — only one program can hold COM6.
 
 ## Protocol (ADP810 datasheet v1.3)
 
