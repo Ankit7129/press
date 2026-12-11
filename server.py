@@ -32,7 +32,7 @@ BAUD = 115200
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # ============================================================
 # CHOSEN LOCATION for automatic CSV logging (change if you like)
-LOG_DIR = r"C:\Users\ankitkumar\Desktop\work\pressure-website\logs"
+LOG_DIR = os.path.join(BASE_DIR, "logs")
 # ============================================================
 AUTO_RECORD = True          # start logging to CSV automatically when server starts
 MAX_SAMPLES = 3600          # ~30 minutes at 2 samples/sec
@@ -112,7 +112,7 @@ def add_sample(s):
         try:
             with rec_lock:
                 if recording["writer"]:
-                    recording["writer"].write(
+                    recording["writer"].writerow(
                         [time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(s["t"])),
                          f"{s['pa']:.3f}", f"{s['inh2o']:.4f}", f"{s['temp']:.2f}",
                          s["raw"], s["scale"], s["crc"]]
